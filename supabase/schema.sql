@@ -1,8 +1,8 @@
 create table profiles(id uuid primary key references auth.users on delete cascade, username text unique not null, role text not null default 'customer');
-create function handle_new_user() returns trigger language plpgsql security definer as $$
+create function handle_new_user() returns trigger language plpgsql security definer set search_path=public as $$
 begin insert into profiles(id,username) values(new.id,coalesce(new.raw_user_meta_data->>'username',split_part(new.email,'@',1))); return new; end$$;
 create trigger on_signup after insert on auth.users for each row execute function handle_new_user();
-create function is_owner() returns boolean language sql security definer stable as $$select exists(select 1 from profiles where id=auth.uid() and role='owner')$$;
+create function is_owner() returns boolean language sql security definer stable set search_path=public as $$select exists(select 1 from profiles where id=auth.uid() and role='owner')$$;
 
 create table products(id uuid primary key default gen_random_uuid(), title text not null, description text default '', category text default 'Aged', price_cents int not null check(price_cents>0), icon_url text, created_at timestamptz default now());
 create table stock(id uuid primary key default gen_random_uuid(), product_id uuid references products on delete cascade, credential text not null, status text not null default 'available', order_id uuid, created_at timestamptz default now());
@@ -16,15 +16,15 @@ grant select on products_public to anon, authenticated;
 
 create function set_order_title() returns trigger language plpgsql as $$begin select title into new.product_title from products where id=new.product_id; return new; end$$;
 create trigger t_order_title before insert on orders for each row execute function set_order_title();
-create function msg_guard() returns trigger language plpgsql security definer as $$
+create function msg_guard() returns trigger language plpgsql security definer set search_path=public as $$
 begin new.author_id:=auth.uid(); new.is_staff:=is_owner();
  update tickets set status=case when new.is_staff then 'replied' else 'open' end where id=new.ticket_id; return new; end$$;
 create trigger t_msg before insert on ticket_messages for each row execute function msg_guard();
-create function review_guard() returns trigger language plpgsql security definer as $$
+create function review_guard() returns trigger language plpgsql security definer set search_path=public as $$
 begin select username into new.username from profiles where id=auth.uid(); return new; end$$;
 create trigger t_review before insert on reviews for each row execute function review_guard();
 
-create function fulfill_order(p_session text,p_user uuid,p_product uuid,p_amount int) returns uuid language plpgsql security definer as $$
+create function fulfill_order(p_session text,p_user uuid,p_product uuid,p_amount int) returns uuid language plpgsql security definer set search_path=public as $$
 declare s stock%rowtype; oid uuid;
 begin
  select id into oid from orders where stripe_session_id=p_session; if found then return oid; end if;
@@ -52,3 +52,9 @@ create policy m_ins on ticket_messages for insert with check(is_owner() or exist
 create policy r_read on reviews for select using(true);
 create policy r_ins on reviews for insert with check(user_id=auth.uid() and exists(select 1 from orders o where o.id=order_id and o.user_id=auth.uid()));
 alter publication supabase_realtime add table ticket_messages;
+
+-- Data API permissions (RLS above still controls who can do what)
+grant usage on schema public to anon, authenticated;
+grant select,insert,update,delete on all tables in schema public to authenticated;
+grant select on reviews to anon;
+grant select on products_public to anon, authenticated;
