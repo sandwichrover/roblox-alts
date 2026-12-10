@@ -2,7 +2,9 @@ import {createClient} from '@supabase/supabase-js'
 const json=(o,s=200)=>new Response(JSON.stringify(o),{status:s,headers:{'Content-Type':'application/json'}})
 export async function onRequestPost({request,env}){
  try{
-  const sb=createClient(env.SUPABASE_URL,env.SUPABASE_SERVICE_ROLE_KEY,{auth:{persistSession:false}})
+  const missing=['SUPABASE_SERVICE_ROLE_KEY','STRIPE_SECRET_KEY'].filter(k=>!env[k])
+  if(missing.length)return json({error:'Server is missing: '+missing.join(', ')},500)
+  const sb=createClient(env.SUPABASE_URL||'https://uusgzldasbepdfckyjyw.supabase.co',env.SUPABASE_SERVICE_ROLE_KEY,{auth:{persistSession:false}})
   const token=(request.headers.get('Authorization')||'').replace('Bearer ','')
   const{data:{user}}=await sb.auth.getUser(token)
   if(!user)return json({error:'Log in first'},401)
