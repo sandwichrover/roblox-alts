@@ -1,5 +1,5 @@
 import {createClient} from '@supabase/supabase-js'
-const hex=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('').
+const hex=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')
 async function verify(raw,header,secret){
  const parts=Object.fromEntries((header||'').split(',').map(x=>x.split('=')));const t=parts.t,v1=parts.v1
  if(!t||!v1||Math.abs(Date.now()/1000-Number(t))>300)return false
