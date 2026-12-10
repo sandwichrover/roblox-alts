@@ -13,9 +13,14 @@ export async function onRequestPost({request,env}){
  const ev=JSON.parse(raw)
  if(ev.type==='checkout.session.completed'&&ev.data.object.payment_status==='paid'){
   const s=ev.data.object;const sb=createClient(env.SUPABASE_URL,env.SUPABASE_SERVICE_ROLE_KEY,{auth:{persistSession:false}})
-  const{data,error}=await sb.rpc('fulfill_order',{p_session:s.id,p_user:s.metadata.user_id,p_product:s.metadata.product_id,p_amount:s.amount_total})
-  if(error)return new Response(error.message,{status:500}) // Stripe will retry
-  if(!data&&s.payment_intent)await fetch('https://api.stripe.com/v1/refunds',{method:'POST',headers:{Authorization:`Bearer ${env.STRIPE_SECRET_KEY}`},body:new URLSearchParams({payment_intent:s.payment_intent})}) // sold-out race
+  const items=(s.metadata?.items||'').split(',').filter(Boolean).map(x=>{const[pid,qty,cents]=x.split(':');return{pid,qty:+qty,cents:+cents}})
+  let missed=0 // money for units that sold out while the customer was paying
+  for(const[idx,it]of items.entries())for(let n=0;n<it.qty;n++){
+   const{data,error}=await sb.rpc('fulfill_order',{p_session:s.id,p_user:s.metadata.user_id,p_product:it.pid,p_amount:it.cents,p_line:`${idx}-${n}`})
+   if(error)return new Response(error.message,{status:500}) // Stripe will retry; fulfilled units are skipped
+   if(!data)missed+=it.cents
+  }
+  if(missed>0&&s.payment_intent)await fetch('https://api.stripe.com/v1/refunds',{method:'POST',headers:{Authorization:`Bearer ${env.STRIPE_SECRET_KEY}`,'Idempotency-Key':`refund-${s.id}`},body:new URLSearchParams({payment_intent:s.payment_intent,amount:String(missed)})})
  }
  return new Response('ok')
 }
