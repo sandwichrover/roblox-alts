@@ -28,6 +28,7 @@ export async function onRequestPost({request,env}){
    meta.push(`${p.id}:${qty}:${p.price_cents}`);i++
   }
   params.set('metadata[user_id]',user.id);params.set('metadata[items]',meta.join(','))
+  params.set('managed_payments[enabled]','false') // you are the seller; Stripe Managed Payments (merchant of record) is not used
   const r=await fetch('https://api.stripe.com/v1/checkout/sessions',{method:'POST',headers:{Authorization:`Bearer ${env.STRIPE_SECRET_KEY}`},body:params})
   const s=await r.json()
   return s.url?json({url:s.url}):json({error:s.error?.message||'Stripe error'},500)
