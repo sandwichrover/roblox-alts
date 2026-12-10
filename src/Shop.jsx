@@ -8,6 +8,21 @@ function useRoute(){const g=()=>location.hash.replace('#/','')||'store';const[r,
 export default function App(){
  const route=useRoute();const[me,setMe]=useState(null);const[auth,setAuth]=useState(false);const[toast,setToast]=useState('')
  const note=m=>{setToast(m);setTimeout(()=>setToast(''),3500)}
+ const[cart,setCart]=useState(()=>{try{return JSON.parse(localStorage.getItem('ra_cart')||'[]')}catch{return[]}})
+ const[cartOpen,setCartOpen]=useState(false)
+ useEffect(()=>{try{localStorage.setItem('ra_cart',JSON.stringify(cart))}catch{}},[cart])
+ useEffect(()=>{if(new URLSearchParams(location.search).get('paid')){setCart([]);history.replaceState(null,'',location.pathname+location.hash)}},[])
+ const add=p=>{setCart(c=>{const i=c.findIndex(x=>x.id===p.id)
+  if(i<0)return c.length>=8?c:[...c,{id:p.id,title:p.title,price_cents:p.price_cents,stock:p.stock_count,qty:1}]
+  return c.map((x,j)=>j===i?{...x,stock:p.stock_count,qty:Math.min(x.qty+1,p.stock_count,10)}:x)});note(`${p.title} added to cart`)}
+ const setQty=(id,q)=>setCart(c=>q<1?c.filter(x=>x.id!==id):c.map(x=>x.id===id?{...x,qty:Math.min(q,x.stock||10,10)}:x))
+ const buyNow=p=>{add(p);if(!me)setAuth(true);else setCartOpen(true)}
+ const checkout=async()=>{if(!me){setCartOpen(false);return setAuth(true)}
+  try{const{data:{session}}=await sb.auth.getSession()
+   const r=await fetch('/api/create-checkout',{method:'POST',headers:{'Content-Type':'application/json',Authorization:`Bearer ${session.access_token}`},body:JSON.stringify({items:cart.map(x=>({product_id:x.id,qty:x.qty}))})})
+   let d={};try{d=await r.json()}catch{}
+   if(!d.url)return note(d.error||`Checkout unavailable (error ${r.status}). The /api functions may not be deployed.`)
+   location.href=d.url}catch(e){note('Checkout failed: '+e.message)}}
  const load=useCallback(async()=>{const{data:{session}}=await sb.auth.getSession();if(!session)return setMe(null)
   const{data}=await sb.from('profiles').select('*').eq('id',session.user.id).single();setMe(data)},[])
  useEffect(()=>{load();const{data:l}=sb.auth.onAuthStateChange(()=>load());return()=>l.subscription.unsubscribe()},[load])
@@ -17,17 +32,19 @@ export default function App(){
  return<>
   <nav><a className="logo" href="#/store">Roblox <i>Alts</i></a>
    <L to="store">Store</L><L to="reviews">Reviews</L><L to="orders">My Orders</L><L to="support">Support</L>
+   <button onClick={()=>setCartOpen(true)}>Cart ({cart.reduce((a,x)=>a+x.qty,0)})</button>
    {owner&&<a className="btn" href="#/admin">Owner Dashboard</a>}
    {me?<><span className="mut" style={{margin:'0 8px'}}>{me.username}</span><button onClick={()=>sb.auth.signOut()}>Log out</button></>:<button className="pri" onClick={()=>setAuth(true)}>Login / Sign Up</button>}
   </nav>
   <main>
-   {route==='store'&&<Store need={need} note={note}/>}
+   {route==='store'&&<Store add={add} buyNow={buyNow}/>}
    {route==='reviews'&&<Reviews me={me} need={need}/>}
    {route==='orders'&&<Orders me={me} need={need} open={()=>setAuth(true)}/>}
    {route==='support'&&<Support me={me} open={()=>setAuth(true)}/>}
    {route==='admin'&&(owner?<Admin/>:<div className="empty">Owner access only.</div>)}
   </main>
   {auth&&<Auth done={()=>{setAuth(false);load()}} close={()=>setAuth(false)} note={note}/>}
+  {cartOpen&&<Cart cart={cart} setQty={setQty} close={()=>setCartOpen(false)} checkout={checkout} me={me}/>}
   {toast&&<div className="toast">{toast}</div>}
  </>}
 
@@ -44,10 +61,9 @@ function Auth({done,close,note}){
   <button className="pri" style={{width:'100%'}} onClick={go}>{mode==='in'?'Log in':'Sign up'}</button>
   <p className="mut" style={{textAlign:'center'}}><a href="#/store" onClick={e=>{e.preventDefault();setMode(mode==='in'?'up':'in')}} style={{color:'var(--ac)'}}>{mode==='in'?'No account? Sign up':'Have an account? Log in'}</a></p></div></div>}
 
-function Store({need,note}){
+function Store({add,buyNow}){
  const[items,setItems]=useState(null)
  useEffect(()=>{sb.from('products_public').select('*').order('created_at',{ascending:false}).then(r=>setItems(r.data||[]))},[])
- const buy=need(async id=>{const{data:{session}}=await sb.auth.getSession();const r=await fetch('/api/create-checkout',{method:'POST',headers:{'Content-Type':'application/json',Authorization:`Bearer ${session.access_token}`},body:JSON.stringify({product_id:id})});const data=await r.json();if(!data.url)return note(data.error||'Checkout failed');location.href=data.url})
  return<>
   <div className="hero"><h1>Verified Roblox accounts. Delivered in seconds.</h1>
    <p>Pay securely with Stripe and your login details appear on your orders page the moment payment clears.</p>
@@ -58,7 +74,7 @@ function Store({need,note}){
    <div className="grid">{items.map(p=><div className="glass card" key={p.id}>
     {p.icon_url&&<img src={p.icon_url} alt=""/>}<div className="row"><h3>{p.title}</h3><span className="tag">{p.category}</span></div>
     <p className="mut">{p.description}</p><div className="row"><span className="price">{money(p.price_cents)}</span><span className="mut">{p.stock_count>0?`${p.stock_count} in stock`:<b className="err">Out of stock</b>}</span></div>
-    <button className="pri" style={{width:'100%',marginTop:12}} disabled={p.stock_count<1} onClick={()=>buy(p.id)}>{p.stock_count<1?'Out of stock':'Buy now'}</button></div>)}</div>}
+    <div className="row" style={{marginTop:12,flexWrap:'nowrap'}}><button style={{flex:1}} disabled={p.stock_count<1} onClick={()=>add(p)}>{p.stock_count<1?'Out of stock':'Add to cart'}</button><button className="pri" style={{flex:1}} disabled={p.stock_count<1} onClick={()=>buyNow(p)}>Buy now</button></div></div>)}</div>}
   </section></>}
 
 function Orders({me,open}){
@@ -139,13 +155,16 @@ function Products(){
    <span><button onClick={()=>{setEid(p.id);setF({title:p.title,price:(p.price_cents/100).toString(),category:p.category,description:p.description,icon_url:p.icon_url||''})}}>Edit</button> <button onClick={async()=>{if(confirm('Delete product and its stock?')){await sb.from('products').delete().eq('id',p.id);load()}}}>Delete</button></span></div>)}</>}
 
 function StockTab(){
- const[ps,setPs]=useState([]);const[pid,setPid]=useState('');const[txt,setTxt]=useState('');const[rows,setRows]=useState([])
+ const[ps,setPs]=useState([]);const[pid,setPid]=useState('');const[txt,setTxt]=useState('');const[rows,setRows]=useState([]);const[sm,setSm]=useState('')
  useEffect(()=>{sb.from('products').select('id,title').then(r=>setPs(r.data||[]))},[])
  const load=()=>pid&&sb.from('stock').select('*').eq('product_id',pid).order('created_at',{ascending:false}).then(r=>setRows(r.data||[]));useEffect(()=>{setRows([]);load()},[pid])
- const add=async()=>{const lines=[...new Set(txt.split('\n').map(x=>x.trim()).filter(x=>x.includes(':')))];if(!lines.length)return
-  await sb.from('stock').insert(lines.map(c=>({product_id:pid,credential:c})));setTxt('');load()}
+ const add=async()=>{setSm('');const lines=[...new Set(txt.split('\n').map(x=>x.trim()).filter(x=>x.includes(':')))]
+  if(!lines.length)return setSm('Put one username:password per line (it needs a colon).')
+  const{error}=await sb.from('stock').insert(lines.map(c=>({product_id:pid,credential:c})))
+  if(error)return setSm('Could not add: '+error.message)
+  setSm(`Added ${lines.length} account(s).`);setTxt('');load()}
  return<><select value={pid} onChange={e=>setPid(e.target.value)}><option value="">Select a product</option>{ps.map(p=><option key={p.id} value={p.id}>{p.title}</option>)}</select>
-  {pid&&<><div className="glass"><label>Paste accounts, one username:password per line</label><textarea value={txt} onChange={e=>setTxt(e.target.value)}/><button className="pri" onClick={add}>Add stock</button></div>
+  {pid&&<><div className="glass"><label>Paste accounts, one username:password per line</label><textarea value={txt} onChange={e=>setTxt(e.target.value)}/>{sm&&<p className={sm.startsWith('Added')?'open':'err'}>{sm}</p>}<button className="pri" onClick={add}>Add stock</button></div>
   <h3 style={{margin:'20px 0 10px'}}>{rows.filter(r=>r.status==='available').length} available</h3>
   {rows.map(r=><div key={r.id} className="glass row" style={{marginBottom:6,padding:'10px 16px'}}><code>{r.credential}</code><span><span className="mut">{r.status} </span>{r.status==='available'&&<button onClick={async()=>{await sb.from('stock').delete().eq('id',r.id);load()}}>Delete</button>}</span></div>)}</>}</>}
 
@@ -157,3 +176,15 @@ function AdminTickets(){
   {list.length===0&&<div className="empty mut">No tickets here.</div>}
   {list.map(t=><div key={t.id} className="glass" style={{marginBottom:10}}><div className="row"><button onClick={()=>setSel(sel===t.id?null:t.id)}><span className={t.status}>● {t.status}</span> · {t.subject}</button>
    <span className="mut">Order {t.order_id?t.order_id.slice(0,8):'—'}</span><button onClick={async()=>{await sb.from('tickets').update({status:'closed'}).eq('id',t.id);load()}}>Mark resolved</button></div>{sel===t.id&&<Thread id={t.id}/>}</div>)}</>}
+
+function Cart({cart,setQty,close,checkout,me}){
+ const total=cart.reduce((a,x)=>a+x.price_cents*x.qty,0)
+ return<div className="modal" onClick={close} style={{placeItems:'stretch end',padding:0}}><aside className="glass cartp" onClick={e=>e.stopPropagation()}>
+  <div className="row"><h2>Your cart</h2><button onClick={close} aria-label="Close cart">✕</button></div>
+  {cart.length===0?<p className="mut">Your cart is empty.</p>:<>
+   {cart.map(x=><div key={x.id} className="row" style={{padding:'12px 0',borderBottom:'1px solid var(--line)'}}><span><b>{x.title}</b><br/><span className="mut">{money(x.price_cents)}</span></span>
+    <span><button onClick={()=>setQty(x.id,x.qty-1)} aria-label="Fewer">−</button> {x.qty} <button onClick={()=>setQty(x.id,x.qty+1)} aria-label="More">+</button></span></div>)}
+   <div className="row" style={{margin:'16px 0'}}><span className="mut">Total</span><span className="price">{money(total)}</span></div>
+   <button className="pri" style={{width:'100%'}} onClick={checkout}>{me?'Checkout with Stripe':'Log in to checkout'}</button>
+   {!me&&<p className="mut" style={{fontSize:13}}>Your cart is saved. You log in or sign up first, then pay.</p>}</>}
+ </aside></div>}
