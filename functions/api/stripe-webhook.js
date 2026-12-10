@@ -12,7 +12,7 @@ export async function onRequestPost({request,env}){
  if(!await verify(raw,request.headers.get('stripe-signature'),env.STRIPE_WEBHOOK_SECRET))return new Response('bad signature',{status:400})
  const ev=JSON.parse(raw)
  if(ev.type==='checkout.session.completed'&&ev.data.object.payment_status==='paid'){
-  const s=ev.data.object;const sb=createClient(env.SUPABASE_URL,env.SUPABASE_SERVICE_ROLE_KEY,{auth:{persistSession:false}})
+  const s=ev.data.object;const sb=createClient(env.SUPABASE_URL||'https://uusgzldasbepdfckyjyw.supabase.co',env.SUPABASE_SERVICE_ROLE_KEY,{auth:{persistSession:false}})
   const items=(s.metadata?.items||'').split(',').filter(Boolean).map(x=>{const[pid,qty,cents]=x.split(':');return{pid,qty:+qty,cents:+cents}})
   let missed=0 // money for units that sold out while the customer was paying
   for(const[idx,it]of items.entries())for(let n=0;n<it.qty;n++){
